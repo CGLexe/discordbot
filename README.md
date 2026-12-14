@@ -6,9 +6,11 @@
 
 **Discord Bot** de música — Rust, Lavalink v4, API y Studio de escritorio.
 
-[![Licencia](https://img.shields.io/github/license/CGLexe/discordbot?style=flat-square)](LICENSE)
-[![Rust 1.100.0](https://img.shields.io/badge/rust-1.100.0-orange?style=flat-square&logo=rust)](rust-toolchain.toml)
+[![Release](https://img.shields.io/github/v/release/CGLexe/discordbot?style=flat-square)](https://github.com/CGLexe/discordbot/releases/latest)
 [![CI](https://img.shields.io/github/actions/workflow/status/CGLexe/discordbot/ci.yml?branch=main&label=ci&style=flat-square)](https://github.com/CGLexe/discordbot/actions/workflows/ci.yml)
+[![Rust 1.100.0](https://img.shields.io/badge/rust-1.100.0-orange?style=flat-square&logo=rust)](rust-toolchain.toml)
+[![Licencia](https://img.shields.io/github/license/CGLexe/discordbot?style=flat-square)](LICENSE)
+[![GHCR](https://img.shields.io/badge/ghcr.io-cglexe--discordbot-blue?style=flat-square&logo=docker)](https://github.com/CGLexe/discordbot/pkgs/container/discordbot)
 
 [Características](#características) · [Arquitectura](#arquitectura) · [Arranque rápido](#arranque-rápido) · [Comandos](#comandos) · [API y Studio](#api-y-studio) · [Interfaz](#interfaz) · [Configuración](#configuración) · [Despliegue](#despliegue) · [Desarrollo](#desarrollo-y-verificación) · [Documentación](#documentación)
 
