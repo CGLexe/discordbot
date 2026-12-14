@@ -262,13 +262,13 @@ Los ficheros de configuración de herramientas quedan en la raíz porque Cargo/r
 
 ## Estado y limitaciones
 
-Diciembre 2026: **34 comandos**, **283 tests** en Windows (284 en Unix), **66 tests de frontend** y **31 rutas** de API. Discord Bot Studio está en M2 (reproductor, ajustes, historial y playlists).
+Diciembre 2026: **34 comandos**, **290 tests** en Windows (291 en Unix), **70 tests de frontend** y **31 rutas** de API. Discord Bot Studio está en M2 (reproductor, ajustes, historial y playlists).
 
 | Bloque | Detalle |
 |---|---|
-| **Funciona hoy** | Bot de Discord con playback, cola, playlists, radio, EQ/filtros, letras y estadísticas. API con rutas REST + eventos WS y auth (Bearer / sesiones OAuth). Studio de escritorio local y remoto (dock, cola, búsqueda, playlists, estadísticas). Persistencia JSON atómica. Stack Docker Compose (bot + Lavalink + sidecars de YouTube). Despliegue con Caddy/systemd. Interfaz en español, cambiable a inglés con `/settings language`. |
+| **Funciona hoy** | Bot de Discord con playback, cola, playlists, radio, EQ/filtros, letras y estadísticas. API con rutas REST + eventos WS y auth (Bearer / sesiones OAuth). Studio de escritorio local y remoto (dock, cola, búsqueda, playlists, estadísticas; muestra el nombre visible de Discord en la sesión). Persistencia JSON atómica. Stack Docker Compose (bot + Lavalink + sidecars de YouTube). Despliegue con Caddy/systemd. Interfaz en español, cambiable a inglés con `/settings language`. |
 | **Diseñado, no implementado** | DJ con IA (proveedores LLM/TTS) y recomendador por gustos: existen como diseño en [`docs/desarrollo.md`](docs/desarrollo.md), no forman parte del producto actual. |
-| **Pendiente técnico** | Migración en despliegues existentes: volumen `discordbot-data`, rutas `/opt/discordbot` y servicio `discordbot.service` (los nombres `WAVEMELO_*` se pueden conservar si se prefiere); el identifier de Tauri pasó a `com.discordbot.studio`, así que las instalaciones de escritorio existentes no verán la clave legada de preferencias (directorio de datos nuevo), asumible porque no hay release publicada de la app. Primer tag/release e imagen de contenedor propios cuando se decida, sin fechas. Además siguen pendientes: prueba real en voz, logs de la API, TLS + e2e OAuth y credenciales de Spotify/Deezer. |
+| **Pendiente técnico** | Migración en despliegues existentes: volumen `discordbot-data`, rutas `/opt/discordbot` y servicio `discordbot.service` (los nombres `WAVEMELO_*` se pueden conservar si se prefiere); el identifier de Tauri pasó a `com.discordbot.studio`, así que las instalaciones de escritorio existentes no verán la clave legada de preferencias (directorio de datos nuevo), asumible porque no hay release publicada de la app. La 0.14.4 inaugura los releases propios de este repo (binarios `discordbot` e imagen `ghcr.io/cglexe/discordbot`). Además siguen pendientes: prueba real en voz, logs de la API, TLS + e2e OAuth y credenciales de Spotify/Deezer. |
 
 ## Licencia
 

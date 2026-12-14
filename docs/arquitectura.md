@@ -101,7 +101,7 @@ Puntos clave del estado:
 
 - `Authorization: Bearer <token>` en todas las rutas, incluido el upgrade del WebSocket; la única excepción es `POST /api/v1/auth/discord`, que canjea el código OAuth de Discord.
 - Token del dueño: `API_TOKEN` o el persistido en `data/api_token`; tiene acceso completo.
-- Sesiones OAuth: token opaco de 12 horas. Cada sesión solo accede a sus datos de usuario y a las guilds donde la caché de Discord la ve como miembro, con las mismas puertas que los comandos (`is_dj` para reproducción, `is_manager` para ajustes).
+- Sesiones OAuth: token opaco de 12 horas, con `username`/`global_name` opcionales en el DTO de sesión (compatibles hacia atrás). Cada sesión solo accede a sus datos de usuario y a las guilds donde la caché de Discord la ve como miembro, con las mismas puertas que los comandos (`is_dj` para reproducción, `is_manager` para ajustes).
 - Sin caché de Discord, las rutas de guild responden `503 bot_not_ready`.
 - Límites: 120 peticiones/minuto por portador y 300/minuto por IP; `X-Forwarded-For` solo se confía cuando el par es el proxy loopback.
 

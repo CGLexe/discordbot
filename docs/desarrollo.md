@@ -36,7 +36,7 @@ cd src-tauri && cargo clippy --locked -- -D warnings && cargo test --lib
 Antes del PR: `cargo fmt --all` y `cargo clippy --all-targets -- -D warnings -W clippy::pedantic`.
 Test individual: `cargo test FILTRO -- --nocapture` o `cargo test RUTA::DEL::TEST -- --exact`.
 
-Estado (diciembre 2026): **283 tests** del bot en Windows (284 en Unix), **6** de Studio (Rust) y **66** de frontend, con `clippy -D warnings` en 0.
+Estado (diciembre 2026): **290 tests** del bot en Windows (291 en Unix), **6** de Studio (Rust) y **70** de frontend, con `clippy -D warnings` en 0.
 
 ## Rendimiento
 
@@ -45,7 +45,7 @@ Objetivo: que el bot quepa en una PC que también juega, emula o hace streaming,
 | Componente | Consumo |
 |---|---|
 | Bot (`discordbot`) | ~4 MiB RSS |
-| Binario release | 9,73 MiB |
+| Binario release | 9,74 MiB |
 | Lavalink + plugins | ~300 MiB |
 | `yt-cipher` | ~230 MiB |
 | `yt-potoken` | ~110 MiB (134 pico) |

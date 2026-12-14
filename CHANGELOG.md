@@ -36,11 +36,24 @@ in `Cargo.toml`.
 - `/radio [station]` plays one of eight curated live radio stations (verified through Lavalink) or lists them. `DISCORD_BOT_RADIO_EXTRA` adds custom stations (`id|name|genre|url`, entries separated by `;`) without touching the code or the catalog.
 - `/queue` shows the total playable duration in its footer.
 - `/now_playing` shows the remaining time next to the position.
+- Session/API now expose Discord `username`/`global_name`; Studio shows the display name.
+- API integration coverage for playback-control authorization gating.
 
 ### Changed
 
 - Reorganizada la documentación (Discord Bot).
 - Renombrado del proyecto a Discord Bot: paquete y binario `discordbot`, variables `DISCORD_BOT_*` (los nombres legados `WAVEMELO_*` se siguen aceptando), servicio systemd y repositorio `CGLexe/discordbot`. El historial de versiones anteriores no se reescribe.
+- Command palette traps Tab focus inside the panel.
+- Studio packages aligned to version 0.14.4.
+
+### Discord Bot 0.14.4
+
+First release in this repository. Migration notes:
+
+- Environment variables are `DISCORD_BOT_*`; the legacy `WAVEMELO_*` names are still accepted as a fallback.
+- Data volume is `discordbot-data`: in existing deployments, rename or copy the previous volume.
+- Paths are `/opt/discordbot` and the service is `discordbot.service`.
+- Release assets are named `discordbot-v0.14.4-*`.
 
 ## [0.14.4] - 2026-11-29
 
