@@ -1,0 +1,152 @@
+# Lavalink v4 configuration for Discord Bot.
+#
+# Sources for keys and defaults:
+#   - Lavalink application.yml.example (lavalink-devs/Lavalink)
+#   - youtube-source 1.18.2 plugin README (lavalink-devs/youtube-source)
+#   - LavaSrc README (topi314/LavaSrc)
+#   - yt-cipher README (kikkia/yt-cipher) for remote cipher + timeouts
+#
+# Environment variables take precedence over this file (see
+# https://lavalink.dev/configuration/). docker-compose.yml overrides the
+# password via LAVALINK_SERVER_PASSWORD, so no placeholders are needed here.
+
+server:
+  port: 2333
+  address: 0.0.0.0
+
+lavalink:
+  plugins:
+    # Plugin jars are auto-downloaded into ./plugins on first startup.
+    - dependency: "dev.lavalink.youtube:youtube-plugin:1.18.2"
+      repository: "https://maven.lavalink.dev/releases"
+    - dependency: "com.github.topi314.lavasrc:lavasrc-plugin:4.8.3"
+      repository: "https://maven.lavalink.dev/releases"
+
+  server:
+    # Development default; overridden by LAVALINK_SERVER_PASSWORD in compose.
+    password: "youshallnotpass"
+    sources:
+      # The built-in YouTube source is deprecated; the youtube-plugin
+      # replaces it and requires this toggle to be false.
+      youtube: false
+      bandcamp: true
+      soundcloud: true
+      twitch: true
+      vimeo: true
+      http: true
+      local: false
+    # Buffer tuning. These were measured, not guessed:
+    #
+    # bufferDurationMs is the JDA-NAS ring buffer. The default 400 ms leaves
+    # the decoder under 0.4 s of headroom, which is less than the observed
+    # jitter of a muxed MP4 stream; 600 ms costs 200 ms of extra latency on
+    # the first frame and absorbs that jitter.
+    #
+    # frameBufferDurationMs is how much decoded audio the node keeps buffered
+    # ahead of sending it. It is *not* startup delay: playback still starts
+    # as soon as the first frame is ready. 5000 ms is the upstream example
+    # value and gives the executor room to ride out a slow seek.
+    #
+    # Both are bounded on purpose. Raising them further does not fix a stream
+    # that truncates, it only delays discovering it, so these stay modest.
+    bufferDurationMs: 600
+    frameBufferDurationMs: 5000
+    opusEncodingQuality: 10
+    resamplingQuality: HIGH
+    # Lavaplayer's stuck detector is advisory and non-destructive: it reports
+    # a stall and keeps the track loaded so it can resume. The default 10 s
+    # fires on ordinary seek hiccups, so this is raised to 15 s to report
+    # real stalls only. It never ends a track, so a larger value cannot
+    # delay queue advancement.
+    trackStuckThresholdMs: 15000
+    useSeekGhosting: true
+    youtubePlaylistLoadLimit: 6
+    playerUpdateInterval: 5
+    youtubeSearchEnabled: true
+    soundcloudSearchEnabled: true
+    # yt-cipher README: raise HTTP timeouts if remote deciphering is slow.
+    timeouts:
+      connectTimeoutMs: 10000
+      connectionRequestTimeoutMs: 10000
+      socketTimeoutMs: 10000
+
+logging:
+  file:
+    path: ./logs/
+  level:
+    root: INFO
+    lavalink: INFO
+    # The youtube plugin logs "Starting track with URL from client <X>" at
+    # DEBUG, and that single line is the only way to tell which client served
+    # a track (and therefore whether the ordering still matches this network).
+    # Measured cost: 3 resolved tracks produce 12 youtube lines at DEBUG versus
+    # 2 at INFO, i.e. roughly 3 extra lines per track. WARN/ERROR output and
+    # every other logger are unaffected. Drop this to INFO if log volume ever
+    # matters more than client attribution.
+    dev.lavalink.youtube: DEBUG
+
+plugins:
+  youtube:
+    enabled: true
+    # Client selection is evidence-based, not the plugin's default order.
+    #
+    # Measured on the production IP with 10 paced track loads per client:
+    #   MWEB            10/10 resolved, only itag=18 (muxed MP4), 5-8 ms
+    #   WEB              1/10 resolved  (SABR-only formats for the rest)
+    #   TVHTML5_SIMPLY   1/10 resolved
+    #   WEBEMBEDDED      0/10 resolved  ("This video is unavailable")
+    #   ANDROID_VR       1/10 resolved  ("This video requires login")
+    #   MUSIC            0/10           metadata/search only, no formats
+    #
+    # Consequences:
+    #   * ANDROID_VR is dropped: it demands sign-in and a credential-free node
+    #     cannot satisfy that. Keeping it only adds a failing branch.
+    #   * WEBEMBEDDED is dropped: it never resolved a single track here.
+    #   * MUSIC is retained for search/playlist metadata but pinned to
+    #     playback=false, because its client class reports no format support.
+    #     It would otherwise sit in the playback chain as a guaranteed miss.
+    #   * MWEB is first because it is the only client that reliably returns a
+    #     playable stream on this IP. It costs decoder pressure (itag 18 is
+    #     muxed, so the MPEG decoder reads a video container), which is why
+    #     the buffer values above are tuned rather than left at defaults.
+    #   * WEB and TVHTML5_SIMPLY stay as low-priority fallbacks: they
+    #     occasionally resolve a track MWEB cannot, and being last means they
+    #     never pay the cost unless MWEB has already failed.
+    #
+    # The order MUSIC,WEB,MWEB,WEBEMBEDDED,TVHTML5_SIMPLY that shipped in
+    # 0.14.2 is not retained: leading with MUSIC spends the first branch on a
+    # client that cannot play, and it puts a guaranteed-miss client ahead of
+    # the only reliable one.
+    clients:
+      - MWEB
+      - WEB
+      - TVHTML5_SIMPLY
+      - MUSIC
+    # Per-client capability split. MUSIC serves search/metadata only; every
+    # other client keeps full capabilities and is used for playback.
+    clientOptions:
+      MUSIC:
+        playback: false
+    # Self-hosted yt-cipher sidecar solves signature/n-parameter deciphering
+    # ("No supported audio streams available") without any login.
+    # Keys verified against the 1.18.2 README "Using a remote cipher server".
+    # The sidecar is on the internal Compose network and has no API_TOKEN,
+    # so no password is needed. See docker-compose.yml for the service.
+    remoteCipher:
+      url: "http://yt-cipher:8001/"
+      userAgent: "discordbot"
+
+  lavasrc:
+    providers:
+      # Fallback providers used when mirroring metadata onto playable tracks.
+      - "ytsearch:\"%ISRC%\""
+      - "ytsearch:%QUERY%"
+      - "scsearch:%QUERY%"
+    sources:
+      # All extra sources stay disabled until credentials are configured.
+      # See the LavaSrc README for per-source setup (Spotify, Deezer, ...).
+      spotify: false
+      applemusic: false
+      deezer: false
+      yandexmusic: false
+      vkmusic: false

@@ -1,0 +1,239 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+env:
+  CARGO_TERM_COLOR: always
+
+# A newer commit on the same branch or PR makes the previous run irrelevant.
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # Fast gate: no compilation, so no cache is needed.
+  fmt:
+    name: Format
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install pinned Rust toolchain
+        uses: dtolnay/rust-toolchain@1.100.0
+        with:
+          components: rustfmt
+
+      - name: Check formatting
+        run: cargo fmt --all -- --check
+
+  clippy:
+    name: Clippy
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install pinned Rust toolchain
+        uses: dtolnay/rust-toolchain@1.100.0
+        with:
+          components: clippy
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: clippy
+
+      # clippy --all-targets also type-checks every test and bench target,
+      # which is why the standalone `cargo check --all-targets` step is gone.
+      - name: Clippy (warnings are errors)
+        run: cargo clippy --all-targets --locked -- -D warnings
+
+      - name: Clippy pedantic (advisory)
+        # Upstream still carries a lot of pedantic debt: report it, but do
+        # not block PRs on it yet.
+        continue-on-error: true
+        run: cargo clippy --all-targets --locked -- -W clippy::pedantic
+
+  docs:
+    name: Rustdoc
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      RUSTDOCFLAGS: "-D warnings"
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install pinned Rust toolchain
+        uses: dtolnay/rust-toolchain@1.100.0
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: docs
+
+      - name: Build documentation
+        run: cargo doc --no-deps --locked
+
+  test:
+    name: Test (${{ matrix.name }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    # windows-gnu-release is advisory until the runner proves it links: a
+    # red environment must not block a PR.
+    continue-on-error: ${{ matrix.experimental }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Ubuntu keeps the debug build the project documents.
+          - name: linux-debug
+            os: ubuntu-latest
+            experimental: false
+            command: cargo test --locked
+          # Windows GNU in debug does not link lavalink-rs; release does.
+          - name: windows-gnu-release
+            os: windows-latest
+            experimental: true
+            command: cargo test --release --locked
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install pinned Rust toolchain (Linux)
+        if: runner.os == 'Linux'
+        uses: dtolnay/rust-toolchain@1.100.0
+
+      # windows-latest ships the MSVC host toolchain by default. The project
+      # builds with GNU (rust-toolchain.toml pins 1.100.0 but cannot express
+      # the host triple), so install the GNU host toolchain explicitly.
+      - name: Install pinned Rust toolchain (Windows GNU)
+        if: runner.os == 'Windows'
+        uses: dtolnay/rust-toolchain@1.100.0
+        with:
+          toolchain: 1.100.0-x86_64-pc-windows-gnu
+
+      # The GNU toolchain needs a mingw gcc as linker and the runner does not
+      # guarantee one, so MSYS2 installs it.
+      - name: Install MinGW linker (Windows)
+        id: msys2
+        if: runner.os == 'Windows'
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: false
+          install: mingw-w64-ucrt-x86_64-gcc
+
+      - name: Select GNU toolchain and linker (Windows)
+        if: runner.os == 'Windows'
+        shell: bash
+        env:
+          MSYS2_LOCATION: ${{ steps.msys2.outputs.msys2-location }}
+        run: |
+          # rust-toolchain.toml wins over the installed GNU toolchain, so
+          # force it by name; the linker comes from the MSYS2 UCRT64 bin.
+          echo "RUSTUP_TOOLCHAIN=1.100.0-x86_64-pc-windows-gnu" >> "$GITHUB_ENV"
+          echo "${MSYS2_LOCATION}/ucrt64/bin" >> "$GITHUB_PATH"
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: test-${{ matrix.name }}
+
+      - name: Run tests
+        run: ${{ matrix.command }}
+
+  studio-frontend:
+    name: Studio frontend
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: studio
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: studio/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Type-check (svelte-check + tsc)
+        run: npm run check
+
+      - name: Test (vitest)
+        run: npm test
+
+      - name: Build
+        run: npm run build
+
+  studio-tauri:
+    name: Studio (Tauri)
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    defaults:
+      run:
+        working-directory: studio/src-tauri
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Tauri system dependencies (Linux)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libwebkit2gtk-4.1-dev \
+            libayatana-appindicator3-dev \
+            librsvg2-dev \
+            libxdo-dev \
+            libssl-dev \
+            patchelf
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: studio/package-lock.json
+
+      - name: Install pinned Rust toolchain
+        uses: dtolnay/rust-toolchain@1.100.0
+        with:
+          components: clippy
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          # The studio crate is outside the root workspace: point the cache
+          # at its own manifest and target directory.
+          workspaces: studio/src-tauri -> target
+          key: studio-tauri
+
+      # tauri::generate_context! embeds ../dist at compile time and dist/ is
+      # git-ignored, so the frontend must be built before cargo runs.
+      - name: Build frontend assets
+        working-directory: studio
+        run: |
+          npm ci
+          npm run build
+
+      - name: Clippy
+        run: cargo clippy --all-targets --locked -- -D warnings
+
+      - name: Test
+        run: cargo test --locked
+
+  compose-config:
+    name: Compose config
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Validate docker compose config
+        env:
+          DISCORD_TOKEN: ci-placeholder
+          LAVALINK_PASSWORD: ci-placeholder
+          API_TOKEN: ci-placeholder
+        run: docker compose config --quiet

@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <linearGradient id="wave-gradient" gradientUnits="userSpaceOnUse" x1="41" y1="256" x2="471" y2="256">
+      <stop offset="0%" stop-color="#22d3ee"/>
+      <stop offset="52%" stop-color="#818cf8"/>
+      <stop offset="100%" stop-color="#a78bfa"/>
+    </linearGradient>
+  </defs>
+  <g fill="url(#wave-gradient)">
+    <rect x="41" y="208" width="30" height="96" rx="15"/>
+    <rect x="91" y="168" width="30" height="176" rx="15"/>
+    <rect x="141" y="108" width="30" height="296" rx="15"/>
+    <rect x="191" y="60" width="30" height="392" rx="15"/>
+    <rect x="241" y="140" width="30" height="232" rx="15"/>
+    <rect x="291" y="60" width="30" height="392" rx="15"/>
+    <rect x="341" y="108" width="30" height="296" rx="15"/>
+    <rect x="391" y="168" width="30" height="176" rx="15"/>
+    <rect x="441" y="208" width="30" height="96" rx="15"/>
+  </g>
+</svg>

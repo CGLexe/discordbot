@@ -1,0 +1,27 @@
+[Unit]
+Description=Discord Bot
+Documentation=https://github.com/CGLexe/discordbot
+# Lavalink may run in Docker or as its own unit; the bot retries if it is late.
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=discordbot
+Group=discordbot
+WorkingDirectory=/opt/discordbot
+EnvironmentFile=/opt/discordbot/.env
+ExecStart=/opt/discordbot/discordbot
+Restart=on-failure
+RestartSec=5
+
+# Hardening: the bot only needs to read its files and write data/.
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=strict
+ReadWritePaths=/opt/discordbot/data
+LimitNOFILE=65536
+
+[Install]
+WantedBy=multi-user.target

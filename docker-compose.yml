@@ -1,0 +1,220 @@
+services:
+  yt-cipher:
+    # No published image tag could be verified upstream, so build from a
+    # pinned commit of the project's own root Dockerfile (Compose git context).
+    # Active project: https://github.com/kikkia/yt-cipher (commit 91d55a2).
+    # API_TOKEN is intentionally unset: the service is internal-only and the
+    # youtube-source remoteCipher config then needs no password.
+    build:
+      context: https://github.com/kikkia/yt-cipher.git#91d55a24fafd83fa85f72dfe6914626b05f799f6
+      dockerfile: Dockerfile
+    container_name: discordbot-yt-cipher
+    restart: unless-stopped
+    environment:
+      # Source-confirmed variable (README's OVERRIDE_SCRIPT_VARIANT does not
+      # exist in code); upstream compose uses IAS.
+      OVERRIDE_PLAYER_VARIANT: "IAS"
+      PORT: "8001"
+      HOST: "0.0.0.0"
+    # No host port publish: only Lavalink reaches this service, over the
+    # internal bridge network.
+    networks:
+      - discordbot
+
+  # Proof-of-Origin token provider. Maintained by a yt-dlp maintainer
+  # (Brainicism/bgutil-ytdlp-pot-provider) and pinned by digest below, unlike
+  # the archived iv-org/youtube-trusted-session-generator the plugin docs
+  # still reference.
+  #
+  # It mints a credential-free {poToken, visitorData} pair with BotGuard on
+  # this stack's own egress IP: no Google account, no OAuth, no manual paste.
+  # Measured footprint: ~100 MiB idle, ~134 MiB peak during a cold mint.
+  #
+  # The server is unauthenticated by design, so it publishes NO host port and
+  # exists only on the internal bridge network.
+  yt-potoken:
+    # Pin by digest so a retagged upstream release cannot change what runs.
+    image: brainicism/bgutil-ytdlp-pot-provider:2.0.2@sha256:d7d34108b76e52c7d3b575fe9e797e4bf41c1b2a08f80c5292eff6f851ce8472
+    container_name: discordbot-yt-potoken
+    restart: unless-stopped
+    # The image's entrypoint is a bare node process; init reaps its children.
+    init: true
+    # Loopback-only inside the container network. The token init script talks
+    # to it over the bridge, so no bind-address override is needed.
+    networks:
+      - discordbot
+    healthcheck:
+      # /ping is the provider's documented health route and needs no token.
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4416/ping').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 30s
+
+  # One-shot: renders deploy/lavalink/application.yml into a shared volume, adding
+  # `plugins.youtube.pot` from a freshly minted pair. Client order is NOT
+  # touched -- it is tuned in the shipped config from measurements on this IP
+  # (see CHANGELOG). If minting fails it copies the shipped
+  # config unchanged and still exits 0, so Lavalink always boots.
+  #
+  # Reuses the provider image because it already ships Node >= 22 plus a
+  # built-in fetch -- no extra image, no shell/curl/jq dependency.
+  pot-init:
+    image: brainicism/bgutil-ytdlp-pot-provider:2.0.2@sha256:d7d34108b76e52c7d3b575fe9e797e4bf41c1b2a08f80c5292eff6f851ce8472
+    container_name: discordbot-pot-init
+    restart: "no"
+    # The image's default user is uid 1000, but a fresh named volume is
+    # created root-owned, so the render would fail with EACCES. Root is
+    # acceptable here: this container is a one-shot file writer with no
+    # network listeners and no untrusted input.
+    user: "0:0"
+    # Belt and braces: without an explicit command Docker would append the
+    # image's own CMD to the entrypoint above and start a second server.
+    command: []
+    entrypoint: ["node", "/opt/pot/pot-token-init.mjs", "--write-config"]
+    depends_on:
+      yt-potoken:
+        # Wait for the provider, not just for the container to exist: a cold
+        # mint needs a working BotGuard challenge fetch.
+        condition: service_healthy
+    environment:
+      POT_URL: http://yt-potoken:4416
+      SEED_CONFIG: /seed/application.yml
+      # A named volume can only be mounted at a directory, so the file lands
+      # under /out and Lavalink copies it into place from there.
+      OUT_CONFIG: /out/application.yml
+    volumes:
+      # The shipped config is mounted read-only; the rendered copy lands in
+      # the named volume Lavalink mounts instead.
+      - ./deploy/lavalink/application.yml:/seed/application.yml:ro
+      - ./deploy/scripts/pot-token-init.mjs:/opt/pot/pot-token-init.mjs:ro
+      - lavalink-config:/out
+    networks:
+      - discordbot
+
+  # Keeps the running node's token fresh. youtube-source 1.18.2 reads `pot`
+  # only at startup, so a config-only token would expire silently; this
+  # re-mints and hot-swaps through the plugin's documented `POST /youtube`
+  # route. Failure here only means "token goes stale", never "node stops".
+  pot-refresh:
+    image: brainicism/bgutil-ytdlp-pot-provider:2.0.2@sha256:d7d34108b76e52c7d3b575fe9e797e4bf41c1b2a08f80c5292eff6f851ce8472
+    container_name: discordbot-pot-refresh
+    restart: unless-stopped
+    init: true
+    command: []
+    entrypoint: ["node", "/opt/pot/pot-token-init.mjs", "--watch"]
+    depends_on:
+      yt-potoken:
+        condition: service_healthy
+      lavalink:
+        condition: service_healthy
+    environment:
+      POT_URL: http://yt-potoken:4416
+      LAVALINK_URL: http://lavalink:2333
+      LAVALINK_PASSWORD: ${LAVALINK_PASSWORD:?set LAVALINK_PASSWORD in .env}
+      # Re-mint well inside the provider's default 6 h token lifetime.
+      POT_REFRESH_INTERVAL: ${POT_REFRESH_INTERVAL:-1800}
+    volumes:
+      - ./deploy/scripts/pot-token-init.mjs:/opt/pot/pot-token-init.mjs:ro
+    networks:
+      - discordbot
+
+  lavalink:
+    image: ghcr.io/lavalink-devs/lavalink:4.2.2
+    container_name: discordbot-lavalink
+    restart: unless-stopped
+    depends_on:
+      yt-cipher:
+        condition: service_started
+      yt-potoken:
+        condition: service_healthy
+      pot-init:
+        # Waits for the one-shot to finish, which it always does (exit 0),
+        # so a failed token never blocks startup.
+        condition: service_completed_successfully
+    environment:
+      # Documented Lavalink env override; takes precedence over application.yml.
+      LAVALINK_SERVER_PASSWORD: ${LAVALINK_PASSWORD:?set LAVALINK_PASSWORD in .env}
+      # The image entrypoint is `java -jar`, which never reads JAVA_OPTS.
+      # JAVA_TOOL_OPTIONS is picked up by the JVM itself.
+      JAVA_TOOL_OPTIONS: "-Xmx1G"
+    # A named volume can only mount at a directory, and mounting it over
+    # /opt/Lavalink would shadow the 100 MB jar from the image. Mount the
+    # rendered config at config/ and copy it into place before exec'ing the
+    # image's own command, unchanged.
+    entrypoint:
+      - /usr/bin/sh
+      - -c
+      - >
+        cp /opt/Lavalink/config/application.yml /opt/Lavalink/application.yml
+        && exec java -jar Lavalink.jar
+    volumes:
+      # The rendered copy, not the shipped file: pot-init owns this volume and
+      # Lavalink may start before a restart re-renders it.
+      - lavalink-config:/opt/Lavalink/config:ro
+      # No named volumes for plugins/logs: the image runs as uid 322 and a
+      # fresh named volume would be root-owned, breaking plugin downloads.
+      # Plugins re-download into the container layer on re-creation.
+    ports:
+      # Loopback-only publish: lets a local `cargo run` reach the node
+      # without exposing it to the LAN. Remove for remote-only deployments.
+      - "127.0.0.1:2333:2333"
+    healthcheck:
+      # TCP probe via bash /dev/tcp; avoids depending on curl/wget being
+      # present in the base image. Spring opens the port last at startup.
+      test: ["CMD-SHELL", "bash -c 'exec 3<>/dev/tcp/127.0.0.1/2333'"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 45s
+    networks:
+      - discordbot
+
+  discordbot:
+    # Local build (default). To run the pre-built GHCR image published by the
+    # release workflow instead, replace `build:` with
+    # `image: ghcr.io/CGLexe/discordbot:latest`.
+    build:
+      context: .
+      dockerfile: deploy/Dockerfile
+    container_name: discordbot-bot
+    restart: unless-stopped
+    depends_on:
+      lavalink:
+        condition: service_healthy
+    environment:
+      DISCORD_TOKEN: ${DISCORD_TOKEN:?set DISCORD_TOKEN in .env}
+      DISCORD_GUILD_ID: ${DISCORD_GUILD_ID:-}
+      LAVALINK_HOST: lavalink
+      LAVALINK_PORT: "2333"
+      LAVALINK_PASSWORD: ${LAVALINK_PASSWORD:?set LAVALINK_PASSWORD in .env}
+      LAVALINK_SECURE: "false"
+      RUST_LOG: ${RUST_LOG:-info,discordbot=debug}
+      # Studio remote API. It binds inside the container; the host only
+      # publishes it on loopback so Caddy (or a tunnel) is the sole public
+      # entry point.
+      API_ENABLED: "true"
+      API_BIND: "0.0.0.0"
+      API_PORT: "8787"
+      API_TOKEN: ${API_TOKEN:?set API_TOKEN in .env}
+      DISCORD_OAUTH_CLIENT_ID: ${DISCORD_OAUTH_CLIENT_ID:-}
+      DISCORD_OAUTH_CLIENT_SECRET: ${DISCORD_OAUTH_CLIENT_SECRET:-}
+      DISCORD_BOT_DATA_DIR: /data
+    ports:
+      # Loopback-only publish: Caddy proxies to 127.0.0.1:8787 on the host.
+      - "127.0.0.1:8787:8787"
+    volumes:
+      # Keep settings, playlists and login sessions across recreations.
+      - discordbot-data:/data
+    networks:
+      - discordbot
+
+networks:
+  discordbot:
+    driver: bridge
+
+volumes:
+  # Rendered Lavalink config shared by pot-init (writer) and lavalink (reader).
+  lavalink-config:
+  # Bot data: settings.json, playlists.json, api_token and api_sessions.json.
+  discordbot-data:
