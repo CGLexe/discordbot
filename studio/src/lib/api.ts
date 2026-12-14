@@ -98,6 +98,25 @@ export function formatDuration(ms: number | null): string {
     : `${m}:${String(s).padStart(2, '0')}`;
 }
 
+/** Identidad de una sesión de Discord tal como la expone el bot. */
+export type SessionIdentity = {
+  user_id: string;
+  username?: string | null;
+  global_name?: string | null;
+};
+
+/** Sesión recién emitida por el login de Discord (el token solo se devuelve una vez). */
+export type LoginSession = SessionIdentity & { token: string; expires_at: number };
+
+/**
+ * Nombre visible de la sesión: `global_name`, luego `username` y, si el bot
+ * no envió ninguno (sesiones antiguas), el id de usuario.
+ */
+export function sessionDisplayName(identity: SessionIdentity | null | undefined): string {
+  if (!identity) return '';
+  return identity.global_name?.trim() || identity.username?.trim() || identity.user_id;
+}
+
 /** Si una sesión OAuth (`expires_at` en segundos Unix) ya caducó. */
 export function sessionExpired(expiresAt: number | null, nowMs: number = Date.now()): boolean {
   return expiresAt !== null && expiresAt * 1000 <= nowMs;

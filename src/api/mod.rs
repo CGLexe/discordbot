@@ -453,16 +453,16 @@ async fn require_bearer(
             .insert(header::WWW_AUTHENTICATE, HeaderValue::from_static("Bearer"));
         return response;
     };
-    let principal_key = match principal {
+    let principal_key = match &principal {
         auth::Principal::Owner => "owner".to_owned(),
         auth::Principal::Session(info) => format!("user:{}", info.user_id),
     };
     if let Err(retry) = state.limits.check_token(&principal_key) {
         return rate_limited(retry);
     }
-    if let auth::Principal::Session(info) = principal {
+    if let auth::Principal::Session(info) = &principal {
         let scope = access::scope_of(request.uri().path(), request.uri().query());
-        if let Err(response) = access::authorize(&state, info, &scope) {
+        if let Err(response) = access::authorize(&state, info.clone(), &scope) {
             return *response;
         }
     }
@@ -830,7 +830,7 @@ mod tests {
     use std::sync::atomic::{AtomicU64, Ordering};
     use tower::ServiceExt;
 
-    use crate::api::auth::{DiscordOAuth, OAuthFuture};
+    use crate::api::auth::{DiscordOAuth, DiscordUser, OAuthFuture};
     use crate::api::control::{
         ActionResponse, ApiError, ControlFuture, JumpOutcome, PlayOutcome, PlayerControl,
         PlayerDto, QueueEntryDto, RadioOutcome, RemovedOutcome, SeekOutcome, ShuffleOutcome,
@@ -1048,7 +1048,11 @@ mod tests {
     impl DiscordOAuth for StubOAuth {
         fn exchange(&self, code: &str, _redirect_uri: &str) -> OAuthFuture<'_> {
             let result = if code == "good-code" {
-                Ok(42)
+                Ok(DiscordUser {
+                    id: 42,
+                    username: Some("stub-user".to_owned()),
+                    global_name: Some("Stub User".to_owned()),
+                })
             } else {
                 Err(ApiError::OAuthRejected)
             };
@@ -1963,6 +1967,8 @@ mod tests {
         .await;
         assert_eq!(status, StatusCode::OK);
         assert_eq!(response["user_id"], "42");
+        assert_eq!(response["username"], "stub-user");
+        assert_eq!(response["global_name"], "Stub User");
         let session = response["token"]
             .as_str()
             .expect("session token")
@@ -1972,6 +1978,8 @@ mod tests {
             call(app, "/api/v1/auth/me", Some(&format!("Bearer {session}"))).await;
         assert_eq!(status, StatusCode::OK);
         assert_eq!(me["user_id"], "42");
+        assert_eq!(me["username"], "stub-user");
+        assert_eq!(me["global_name"], "Stub User");
     }
 
     #[tokio::test]
@@ -2062,6 +2070,59 @@ mod tests {
         // The owner token keeps full access.
         let (status, _, _) = call(app, "/api/v1/guilds/1/player", Some(&bearer())).await;
         assert_eq!(status, StatusCode::OK);
+    }
+
+    #[tokio::test]
+    async fn session_playback_control_is_gated_before_the_backend() {
+        // A remote session without guild membership/DJ role must be stopped
+        // by the authorization layer, before any control reaches the
+        // backend. The harness has no Discord cache runtime, so that gate
+        // answers 503 `bot_not_ready` here; with a live cache the same
+        // `access::authorize` path answers 403 `forbidden` for a non-member
+        // or non-DJ session. Either way the stub backend (which would answer
+        // 200) is never reached.
+        let sessions = temp_sessions("playback-gate");
+        let registry = GuildStateRegistry::default();
+        registry.session(1);
+        let app = router(build_state(
+            registry,
+            GuildPlayback::default(),
+            StubControl::default(),
+            Arc::clone(&sessions),
+            None,
+        ));
+        let (token, _) = sessions.create(77, 60).expect("session");
+        let authorization = format!("Bearer {token}");
+
+        let (status, _, body) = call_with(
+            app,
+            Method::POST,
+            "/api/v1/guilds/1/player/pause",
+            Some(&authorization),
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(body["code"], "bot_not_ready");
+    }
+
+    #[tokio::test]
+    async fn owner_playback_control_reaches_the_backend() {
+        // The owner token bypasses the session gate and reaches the control
+        // layer: the stub backend answers the pause with 200.
+        let (status, content_type, _) = call_with(
+            router(state(
+                GuildStateRegistry::default(),
+                GuildPlayback::default(),
+            )),
+            Method::POST,
+            "/api/v1/guilds/1/player/pause",
+            Some(&bearer()),
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(content_type.as_deref(), Some("application/json"));
     }
 
     #[tokio::test]

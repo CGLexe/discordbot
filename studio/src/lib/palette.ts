@@ -43,3 +43,16 @@ export function filterPalette<T extends PaletteItem>(items: T[], query: string, 
     .slice(0, limit)
     .map((entry) => entry.item);
 }
+
+/**
+ * Siguiente índice al ciclar con Tab dentro del panel.
+ *
+ * Avanza (o retrocede con `backwards`) con vuelta al principio/final. Devuelve
+ * `-1` si no hay elementos; un `current` fuera de rango entra por el primer
+ * elemento (o el último al retroceder).
+ */
+export function nextFocusIndex(current: number, count: number, backwards: boolean): number {
+  if (count <= 0) return -1;
+  if (current < 0 || current >= count) return backwards ? count - 1 : 0;
+  return backwards ? (current - 1 + count) % count : (current + 1) % count;
+}

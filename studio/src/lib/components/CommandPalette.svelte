@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { filterPalette, type PaletteAction } from '../palette';
+  import { filterPalette, nextFocusIndex, type PaletteAction } from '../palette';
 
   type Props = { open?: boolean; actions?: PaletteAction[]; onclose?: () => void };
   let { open = false, actions = [], onclose = () => {} }: Props = $props();
@@ -7,6 +7,7 @@
   let query = $state('');
   let active = $state(0);
   let input: HTMLInputElement | null = $state(null);
+  let panel: HTMLDivElement | null = $state(null);
   let previousFocus: HTMLElement | null = null;
   let wasOpen = false;
 
@@ -43,6 +44,30 @@
     active = (active + delta + results.length) % results.length;
   }
 
+  function focusableElements(): HTMLElement[] {
+    if (!panel) return [];
+    return Array.from(panel.querySelectorAll<HTMLElement>('input, button[role="option"]')).filter(
+      (element) => !element.hasAttribute('disabled')
+    );
+  }
+
+  // Mantén el foco dentro del panel: Tab (y Ctrl+Tab) ciclan los elementos
+  // enfocables en vez de escapar al fondo de la app.
+  function cycleFocus(event: KeyboardEvent) {
+    const items = focusableElements();
+    if (items.length === 0) return;
+    event.preventDefault();
+    const current = items.indexOf(document.activeElement as HTMLElement);
+    const next = nextFocusIndex(current, items.length, event.shiftKey);
+    items[next]?.focus();
+    if (next > 0) active = next - 1;
+  }
+
+  function handleBackdropKeydown(event: KeyboardEvent) {
+    if (event.key === 'Tab') cycleFocus(event);
+    else if (event.key === 'Escape') onclose();
+  }
+
   function choose(item: PaletteAction) {
     onclose();
     item.run();
@@ -68,9 +93,9 @@
     class="backdrop"
     role="presentation"
     onclick={(event) => { if (event.target === event.currentTarget) onclose(); }}
-    onkeydown={(event) => { if (event.key === 'Escape') onclose(); }}
+    onkeydown={handleBackdropKeydown}
   >
-    <div class="palette" role="dialog" aria-modal="true" aria-label="Comandos">
+    <div class="palette" bind:this={panel} role="dialog" aria-modal="true" aria-label="Comandos">
       <input
         bind:this={input}
         bind:value={query}
@@ -104,7 +129,7 @@
       {:else if results.length === 0}
         <p class="empty">Sin comandos que coincidan.</p>
       {/if}
-      <p class="keys"><kbd>↑</kbd><kbd>↓</kbd> mover · <kbd>Enter</kbd> ejecutar · <kbd>Esc</kbd> cerrar</p>
+      <p class="keys"><kbd>↑</kbd><kbd>↓</kbd> mover · <kbd>Enter</kbd> ejecutar · <kbd>Tab</kbd> ciclar · <kbd>Esc</kbd> cerrar</p>
     </div>
   </div>
 {/if}

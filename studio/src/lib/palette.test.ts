@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { filterPalette, normalize, type PaletteItem } from './palette';
+import { filterPalette, nextFocusIndex, normalize, type PaletteItem } from './palette';
 
 const items: PaletteItem[] = [
   { id: 'play', label: 'Reproducir la búsqueda', keywords: ['play', 'musica'] },
@@ -54,5 +54,26 @@ describe('filterPalette', () => {
       { id: 'b', label: 'Algo dos' }
     ];
     expect(filterPalette(tied, 'algo').map((item) => item.id)).toEqual(['a', 'b']);
+  });
+});
+
+describe('nextFocusIndex', () => {
+  it('avanza y retrocede con vuelta completa', () => {
+    expect(nextFocusIndex(0, 3, false)).toBe(1);
+    expect(nextFocusIndex(2, 3, false)).toBe(0);
+    expect(nextFocusIndex(0, 3, true)).toBe(2);
+    expect(nextFocusIndex(2, 3, true)).toBe(1);
+  });
+
+  it('con un solo elemento siempre devuelve 0', () => {
+    expect(nextFocusIndex(0, 1, false)).toBe(0);
+    expect(nextFocusIndex(0, 1, true)).toBe(0);
+  });
+
+  it('sin elementos devuelve -1 y un índice fuera de rango entra por un extremo', () => {
+    expect(nextFocusIndex(0, 0, false)).toBe(-1);
+    expect(nextFocusIndex(-1, 3, false)).toBe(0);
+    expect(nextFocusIndex(-1, 3, true)).toBe(2);
+    expect(nextFocusIndex(9, 3, false)).toBe(0);
   });
 });

@@ -1,6 +1,6 @@
 [package]
 name = "discordbot-studio"
-version = "0.1.0"
+version = "0.14.4"
 description = "Desktop companion for Discord Bot"
 authors = ["CGLexe"]
 license = "MIT"

@@ -31,7 +31,7 @@ const DISCORD_ME_URL: &str = "https://discord.com/api/users/@me";
 
 /// Who made the request; inserted into the request extensions by the bearer
 /// middleware.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Principal {
     /// The static owner token.
     Owner,
@@ -62,18 +62,26 @@ impl<S: Send + Sync> FromRequestParts<S> for Principal {
             parts
                 .extensions
                 .get::<Principal>()
-                .copied()
+                .cloned()
                 .ok_or(ApiError::Unauthorized),
         )
     }
 }
 
+/// The Discord user behind an authorization code.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DiscordUser {
+    pub id: u64,
+    pub username: Option<String>,
+    pub global_name: Option<String>,
+}
+
 /// Boxed future returned by [`DiscordOAuth::exchange`].
-pub type OAuthFuture<'a> = Pin<Box<dyn Future<Output = Result<u64, ApiError>> + Send + 'a>>;
+pub type OAuthFuture<'a> = Pin<Box<dyn Future<Output = Result<DiscordUser, ApiError>> + Send + 'a>>;
 
 /// Discord side of the login, stubbed in tests.
 pub trait DiscordOAuth: Send + Sync {
-    /// Exchange an authorization code for the Discord user id.
+    /// Exchange an authorization code for the Discord user.
     fn exchange(&self, code: &str, redirect_uri: &str) -> OAuthFuture<'_>;
 }
 
@@ -144,9 +152,7 @@ impl DiscordOAuth for DiscordHttp {
                 .json()
                 .await
                 .map_err(|_| ApiError::DiscordUnavailable)?;
-            user.id
-                .parse::<u64>()
-                .map_err(|_| ApiError::DiscordUnavailable)
+            discord_user(user)
         })
     }
 }
@@ -159,6 +165,22 @@ struct TokenResponse {
 #[derive(Debug, Deserialize)]
 struct UserResponse {
     id: String,
+    #[serde(default)]
+    username: Option<String>,
+    #[serde(default)]
+    global_name: Option<String>,
+}
+
+/// Map the `/users/@me` payload to a [`DiscordUser`].
+fn discord_user(user: UserResponse) -> Result<DiscordUser, ApiError> {
+    Ok(DiscordUser {
+        id: user
+            .id
+            .parse::<u64>()
+            .map_err(|_| ApiError::DiscordUnavailable)?,
+        username: user.username,
+        global_name: user.global_name,
+    })
 }
 
 /// Body of `POST /api/v1/auth/discord`.
@@ -173,6 +195,10 @@ pub struct DiscordLoginRequest {
 pub struct SessionResponse {
     pub token: String,
     pub user_id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub username: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub global_name: Option<String>,
     pub expires_at: u64,
 }
 
@@ -193,6 +219,10 @@ pub struct RevokedResponse {
 pub struct MeResponse {
     pub owner: bool,
     pub user_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub username: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub global_name: Option<String>,
     pub expires_at: Option<u64>,
 }
 
@@ -221,8 +251,8 @@ pub async fn discord_login(
     if code.is_empty() {
         return Err(ApiError::OAuthRejected);
     }
-    let user_id = match oauth.exchange(code, request.redirect_uri.trim()).await {
-        Ok(user_id) => user_id,
+    let user = match oauth.exchange(code, request.redirect_uri.trim()).await {
+        Ok(user) => user,
         Err(error) => {
             super::audit("discord_login", "rejected");
             return Err(error);
@@ -230,7 +260,7 @@ pub async fn discord_login(
     };
     let (token, info) = state
         .sessions
-        .create(user_id, SESSION_TTL_SECS)
+        .create_with_identity(user.id, user.username, user.global_name, SESSION_TTL_SECS)
         .map_err(|_| {
             super::audit("discord_login", "storage_error");
             ApiError::Storage
@@ -239,6 +269,8 @@ pub async fn discord_login(
     Ok(Json(SessionResponse {
         token,
         user_id: info.user_id.to_string(),
+        username: info.username,
+        global_name: info.global_name,
         expires_at: info.expires_at,
     }))
 }
@@ -248,11 +280,15 @@ pub async fn me(principal: Principal) -> Json<MeResponse> {
         Principal::Owner => Json(MeResponse {
             owner: true,
             user_id: None,
+            username: None,
+            global_name: None,
             expires_at: None,
         }),
         Principal::Session(info) => Json(MeResponse {
             owner: false,
             user_id: Some(info.user_id.to_string()),
+            username: info.username,
+            global_name: info.global_name,
             expires_at: Some(info.expires_at),
         }),
     }
@@ -320,4 +356,35 @@ pub(crate) fn bearer(headers: &HeaderMap) -> Option<&str> {
     }
     let token = token.trim();
     (!token.is_empty()).then_some(token)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{discord_user, UserResponse};
+
+    #[test]
+    fn maps_the_discord_user_identity() {
+        let user: UserResponse =
+            serde_json::from_str(r#"{"id":"42","username":"foo","global_name":"Foo Bar"}"#)
+                .expect("user payload");
+        let mapped = discord_user(user).expect("discord user");
+        assert_eq!(mapped.id, 42);
+        assert_eq!(mapped.username.as_deref(), Some("foo"));
+        assert_eq!(mapped.global_name.as_deref(), Some("Foo Bar"));
+    }
+
+    #[test]
+    fn user_payloads_without_identity_still_map() {
+        let user: UserResponse = serde_json::from_str(r#"{"id":"42"}"#).expect("legacy payload");
+        let mapped = discord_user(user).expect("discord user");
+        assert_eq!(mapped.id, 42);
+        assert_eq!(mapped.username, None);
+        assert_eq!(mapped.global_name, None);
+    }
+
+    #[test]
+    fn user_payloads_with_an_invalid_id_are_rejected() {
+        let user: UserResponse = serde_json::from_str(r#"{"id":"nope"}"#).expect("payload");
+        assert!(discord_user(user).is_err());
+    }
 }

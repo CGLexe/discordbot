@@ -6,6 +6,7 @@ import {
   formatDuration,
   parseBotEvent,
   playerEventData,
+  sessionDisplayName,
   sessionExpired,
   unauthorized
 } from './api';
@@ -82,6 +83,17 @@ describe('sesión', () => {
     expect(sessionExpired(1_700_000_000, now)).toBe(true);
     expect(sessionExpired(1_700_000_001, now)).toBe(false);
     expect(sessionExpired(null, now)).toBe(false);
+  });
+
+  it('muestra global_name, luego username y por último el id', () => {
+    expect(sessionDisplayName({ user_id: '42', username: 'foo', global_name: 'Foo Bar' })).toBe(
+      'Foo Bar'
+    );
+    expect(sessionDisplayName({ user_id: '42', username: 'foo' })).toBe('foo');
+    expect(sessionDisplayName({ user_id: '42', username: 'foo', global_name: '  ' })).toBe('foo');
+    expect(sessionDisplayName({ user_id: '42' })).toBe('42');
+    expect(sessionDisplayName(null)).toBe('');
+    expect(sessionDisplayName(undefined)).toBe('');
   });
 
   it('reconoce un 401 o el code unauthorized', () => {

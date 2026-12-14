@@ -457,6 +457,10 @@ fn wait_for_callback(url: &str, expected_state: &str) -> Result<String, String> 
 struct LoginSession {
     token: String,
     user_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    username: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    global_name: Option<String>,
     expires_at: u64,
 }
 

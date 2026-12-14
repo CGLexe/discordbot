@@ -8,7 +8,10 @@
   import PlaylistsView from './lib/views/PlaylistsView.svelte';
   import StatsView from './lib/views/StatsView.svelte';
   import { CommandPalette, Cover, Icon, Skeleton, ToastHost } from './lib/components';
-  import { clearedQuery, explain, formatDuration, playerEventData, sessionExpired, unauthorized } from './lib/api';
+  import {
+    clearedQuery, explain, formatDuration, playerEventData, sessionDisplayName, sessionExpired,
+    unauthorized, type LoginSession
+  } from './lib/api';
   import { seekDeltaSeconds } from './lib/player';
   import { TABS, nextTab, shortcut, type Tab } from './lib/shortcuts';
   import type { PaletteAction } from './lib/palette';
@@ -48,10 +51,6 @@
   let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   let reconnectDelay = 1000;
   let wsState: 'off' | 'live' | 'reconnecting' = 'off';
-  type LoginSession = {
-    token: string; user_id: string; expires_at: number;
-    username?: string | null; global_name?: string | null;
-  };
   const TAB_LABELS: Record<Tab, string> = {
     player: 'Reproductor', settings: 'Ajustes', history: 'Historial', playlists: 'Playlists',
     stats: 'Estadísticas'
@@ -102,7 +101,7 @@
       const session = await invoke<LoginSession>('oauth_login', { baseUrl, clientId: clientId.trim() });
       token = session.token;
       loginUser = session.user_id;
-      loginName = session.global_name ?? session.username ?? session.user_id;
+      loginName = sessionDisplayName(session);
       userId = session.user_id;
       sessionExpires = session.expires_at;
       if (sessionExpired(sessionExpires)) expireSession();

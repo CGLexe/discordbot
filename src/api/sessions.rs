@@ -22,16 +22,20 @@ pub const SESSIONS_FILE: &str = "api_sessions.json";
 pub const SESSION_TTL_SECS: u64 = 12 * 60 * 60;
 
 /// One authenticated remote user.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SessionInfo {
     pub user_id: u64,
     pub expires_at: u64,
+    /// Discord username captured at login, when the provider sent one.
+    pub username: Option<String>,
+    /// Discord global display name captured at login, when sent.
+    pub global_name: Option<String>,
 }
 
 impl SessionInfo {
     /// Whether the session is still valid at `now` (unix seconds).
     #[must_use]
-    pub fn is_valid_at(self, now: u64) -> bool {
+    pub fn is_valid_at(&self, now: u64) -> bool {
         self.expires_at > now
     }
 }
@@ -41,6 +45,10 @@ struct SessionRecord {
     token: String,
     user_id: String,
     expires_at: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    username: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    global_name: Option<String>,
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -75,6 +83,8 @@ impl SessionStore {
                             let info = SessionInfo {
                                 user_id,
                                 expires_at: record.expires_at,
+                                username: record.username,
+                                global_name: record.global_name,
                             };
                             if info.is_valid_at(now) {
                                 Some((record.token, info))
@@ -140,6 +150,23 @@ impl SessionStore {
     /// Fails when the token cannot be generated or the sessions file cannot
     /// be written.
     pub fn create(&self, user_id: u64, ttl_secs: u64) -> std::io::Result<(String, SessionInfo)> {
+        self.create_with_identity(user_id, None, None, ttl_secs)
+    }
+
+    /// Issue a session for `user_id` carrying the Discord identity captured
+    /// at login (`username`/`global_name` when the provider sent them).
+    ///
+    /// # Errors
+    ///
+    /// Fails when the token cannot be generated or the sessions file cannot
+    /// be written.
+    pub fn create_with_identity(
+        &self,
+        user_id: u64,
+        username: Option<String>,
+        global_name: Option<String>,
+        ttl_secs: u64,
+    ) -> std::io::Result<(String, SessionInfo)> {
         if !self.writable {
             return Err(unwritable_error(&self.path));
         }
@@ -147,12 +174,14 @@ impl SessionStore {
         let info = SessionInfo {
             user_id,
             expires_at: now_secs().saturating_add(ttl_secs),
+            username,
+            global_name,
         };
         let mut sessions = self
             .sessions
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        sessions.insert(token.clone(), info);
+        sessions.insert(token.clone(), info.clone());
         persist(&self.path, &sessions)?;
         Ok((token, info))
     }
@@ -164,7 +193,7 @@ impl SessionStore {
             .sessions
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let info = *sessions.get(token)?;
+        let info = sessions.get(token)?.clone();
         if !info.is_valid_at(now_secs()) {
             sessions.remove(token);
             return None;
@@ -235,6 +264,8 @@ fn persist(path: &Path, sessions: &HashMap<String, SessionInfo>) -> std::io::Res
             token: token.clone(),
             user_id: info.user_id.to_string(),
             expires_at: info.expires_at,
+            username: info.username.clone(),
+            global_name: info.global_name.clone(),
         })
         .collect();
     records.sort_by_key(|record| record.expires_at);
@@ -381,6 +412,43 @@ mod tests {
             !path.exists(),
             "the unreadable file must not remain in place"
         );
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn identity_survives_a_reload() {
+        let (dir, store) = temp_store("identity-reload");
+        let (token, info) = store
+            .create_with_identity(
+                9,
+                Some("user9".to_owned()),
+                Some("User Nine".to_owned()),
+                60,
+            )
+            .expect("session");
+        drop(store);
+        let reloaded = SessionStore::load(dir.join("api_sessions.json"));
+        assert_eq!(reloaded.validate(&token), Some(info));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn legacy_records_without_identity_still_load() {
+        let dir =
+            std::env::temp_dir().join(format!("discordbot-sessions-legacy-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        let path = dir.join("api_sessions.json");
+        std::fs::write(
+            &path,
+            r#"{"sessions":[{"token":"legacy-token","user_id":"9","expires_at":4102444800}]}"#,
+        )
+        .expect("legacy sessions file");
+        let store = SessionStore::load(path);
+        let info = store.validate("legacy-token").expect("legacy session");
+        assert_eq!(info.user_id, 9);
+        assert_eq!(info.username, None);
+        assert_eq!(info.global_name, None);
         let _ = std::fs::remove_dir_all(dir);
     }
 
